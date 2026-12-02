@@ -90,7 +90,7 @@ class Service extends BaseService
                         '__STATIC__' => sys_config('qiniu_domain') . sys_config('static_prefix'),
                     ],
                     default => [
-                        '__STATIC__' => sys_config('site_domain') . '/static',
+                        '__STATIC__' => sys_config('site_domain') . 'static',
                     ],
                 };
             } catch (DataNotFoundException|ModelNotFoundException|DbException|\Throwable $e) {
@@ -98,7 +98,7 @@ class Service extends BaseService
             }
         }
         try {
-            return ['__STATIC__' => sys_config('site_domain') . '/static',];
+            return ['__STATIC__' => sys_config('site_domain') . 'static',];
         } catch (DataNotFoundException|ModelNotFoundException|DbException|\Throwable $e) {
             return ['__STATIC__' => '/static',];
         }
