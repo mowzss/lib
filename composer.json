@@ -25,7 +25,8 @@
     "dragonmantank/cron-expression": "^3.0",
     "zoujingli/ip2region": "^2.0",
     "yzh52521/think-jwt": "^1.0",
-    "topthink/think-captcha": "^3.0"
+    "topthink/think-captcha": "^3.0",
+    "topthink/think-cors": "^1.0"
   },
   "extra": {
     "think": {
