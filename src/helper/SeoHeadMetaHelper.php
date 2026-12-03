@@ -73,7 +73,9 @@ class SeoHeadMetaHelper extends Helper
         // 工具页判定：实体来自 tools_content_1（含 node），且没有栏目关系
         $isTool = empty($info['column']) && !empty($info['node']);
         $isDetail = !empty($info['id']) && !empty($info['cid']) && !$isTool;
-        $isList = !$isDetail && !$isTool && count($listItems) > 0;
+        // 频道首页等聚合页没有列表实体，由控制器显式声明为 collection
+        $isCollection = strtolower(trim((string)($info['_seo_page_type'] ?? ''))) === 'collection';
+        $isList = !$isDetail && !$isTool && (count($listItems) > 0 || $isCollection);
 
         $ogHtml = $this->buildOgHtml($info, $siteName, $title, $description, $pageUrl, $image, $isDetail);
         $jsonLdHtml = $this->buildJsonLdHtml(
@@ -286,16 +288,21 @@ class SeoHeadMetaHelper extends Helper
                 'isPartOf' => ['@id' => $siteDomain . '/#website'],
                 'inLanguage' => 'zh-CN',
             ];
-            $graph[] = [
-                '@type' => 'ItemList',
-                'itemListElement' => $listItems,
-                'numberOfItems' => (int)$total > 0 ? (int)$total : count($listItems),
-            ];
+            // 聚合频道没有列表实体时只输出 CollectionPage，避免空 ItemList
+            if (!empty($listItems)) {
+                $graph[] = [
+                    '@type' => 'ItemList',
+                    'itemListElement' => $listItems,
+                    'numberOfItems' => (int)$total > 0 ? (int)$total : count($listItems),
+                ];
+            }
+            // 面包屑优先使用页面可见标题，与模板 page_map 层级保持一致
+            $crumbName = trim((string)($info['title'] ?? '')) ?: $title;
             $graph[] = [
                 '@type' => 'BreadcrumbList',
                 'itemListElement' => [
                     ['@type' => 'ListItem', 'position' => 1, 'name' => $siteName ?: '首页', 'item' => $siteDomain . '/'],
-                    ['@type' => 'ListItem', 'position' => 2, 'name' => $title, 'item' => $pageUrl],
+                    ['@type' => 'ListItem', 'position' => 2, 'name' => $crumbName, 'item' => $pageUrl],
                 ],
             ];
         } else {
