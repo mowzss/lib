@@ -71,6 +71,9 @@ class IndexNowPush
             'Host: api.indexnow.org',
         ]);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        // 避免外网接口无响应导致任务长时间阻塞
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 30);
         
         // 发送请求并获取响应
         $response = curl_exec($ch);
@@ -79,6 +82,7 @@ class IndexNowPush
         // 检查是否有错误发生
         if (curl_errno($ch)) {
             $error_msg = curl_error($ch);
+            curl_close($ch);
             throw new Exception("cURL Error: " . $error_msg);
         }
         
