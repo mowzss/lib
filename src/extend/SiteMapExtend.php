@@ -25,15 +25,70 @@ class SiteMapExtend
             }
         }
     }
-    
+
+    /** sitemap 协议允许的 changefreq 取值 */
+    private const CHANGEFREQ_VALUES = ['always', 'hourly', 'daily', 'weekly', 'monthly', 'yearly', 'never'];
+
     /**
      * 添加节点
      * @param string $url 页面地址
-     * @param string|null $lastmod 最后修改时间（ISO8601 / Y-m-d），可为空
+     * @param string|int|null $lastmod 最后修改时间（ISO8601 / Y-m-d / Unix 时间戳）
+     * @param string|null $changefreq 更新频率，协议取值之一
+     * @param string|float|null $priority 优先级 0.0—1.0
      */
-    public function addItem(string $url, ?string $lastmod = null): void
+    public function addItem(string $url, string|int|null $lastmod = null, ?string $changefreq = null, string|float|null $priority = null): void
     {
-        $this->items[] = ['url' => $url, 'lastmod' => $lastmod];
+        $this->items[] = [
+            'url' => $url,
+            'lastmod' => $this->normalizeLastmod($lastmod),
+            'changefreq' => $this->normalizeChangefreq($changefreq),
+            'priority' => $this->normalizePriority($priority),
+        ];
+    }
+
+    /**
+     * 最后修改时间：空值回退到当天，时间戳转为 Y-m-d
+     */
+    private function normalizeLastmod(string|int|null $lastmod): string
+    {
+        if (is_int($lastmod) && $lastmod > 0) {
+            return date('Y-m-d', $lastmod);
+        }
+        $lastmod = trim((string)$lastmod);
+        if ($lastmod === '') {
+            return date('Y-m-d');
+        }
+        if (ctype_digit($lastmod) && (int)$lastmod > 0) {
+            return date('Y-m-d', (int)$lastmod);
+        }
+        return $lastmod;
+    }
+
+    /**
+     * changefreq 必须落在协议枚举内，否则使用 weekly
+     */
+    private function normalizeChangefreq(?string $changefreq): string
+    {
+        $changefreq = strtolower(trim((string)$changefreq));
+        return in_array($changefreq, self::CHANGEFREQ_VALUES, true) ? $changefreq : 'weekly';
+    }
+
+    /**
+     * priority 限制在 0.0—1.0，保留一位小数
+     */
+    private function normalizePriority(string|float|null $priority): string
+    {
+        if ($priority === null || $priority === '') {
+            return '0.5';
+        }
+        $value = (float)$priority;
+        if ($value < 0) {
+            $value = 0;
+        }
+        if ($value > 1) {
+            $value = 1;
+        }
+        return number_format($value, 1, '.', '');
     }
     
     /**
@@ -77,7 +132,31 @@ class SiteMapExtend
             throw new RuntimeException("Sitemap文件写入失败: {$filePath}");
         }
     }
-    
+
+    /**
+     * 获取命令使用的 Web 根目录。
+     * wap 模式且存在 m_public 时使用 m_public，否则回退 public，保证无移动目录的站点不受影响。
+     */
+    public static function getPublicRoot(string $appRoot, string $domainType): string
+    {
+        $appRoot = rtrim($appRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        if ($domainType === 'wap') {
+            $mobileRoot = $appRoot . 'm_public' . DIRECTORY_SEPARATOR;
+            if (is_dir($mobileRoot)) {
+                return $mobileRoot;
+            }
+        }
+        return $appRoot . 'public' . DIRECTORY_SEPARATOR;
+    }
+
+    /**
+     * wap 模式是否真正落到 m_public（用于决定是否给目录加 _m 后缀）
+     */
+    public static function hasMobileRoot(string $appRoot, string $domainType): bool
+    {
+        return $domainType === 'wap' && is_dir(rtrim($appRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'm_public');
+    }
+
     /**
      * 获取当前已添加的条目数
      */
@@ -106,9 +185,9 @@ class SiteMapExtend
         foreach ($arr as $item) {
             $xml .= "\t\t<url>\n";
             $xml .= "\t\t\t<loc>" . htmlspecialchars($item['url'], ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc>\n";
-            if (!empty($item['lastmod'])) {
-                $xml .= "\t\t\t<lastmod>" . htmlspecialchars((string)$item['lastmod'], ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</lastmod>\n";
-            }
+            $xml .= "\t\t\t<lastmod>" . htmlspecialchars((string)$item['lastmod'], ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</lastmod>\n";
+            $xml .= "\t\t\t<changefreq>" . htmlspecialchars((string)$item['changefreq'], ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</changefreq>\n";
+            $xml .= "\t\t\t<priority>" . htmlspecialchars((string)$item['priority'], ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</priority>\n";
             $xml .= "\t\t</url>\n";
         }
         return $xml;
