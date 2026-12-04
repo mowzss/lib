@@ -35,12 +35,14 @@ class SeoHeadMetaHelper extends Helper
         $module = $this->toArray($config[$layer] ?? []);
 
         $siteName = trim((string)($system['site_name'] ?? ''));
-        $siteDomain = rtrim((string)($system['site_domain'] ?? ''), '/');
+        // 实体地址一律取自后台配置域名，协议按后台设置原样保留；仅去掉尾部斜杠避免拼接出 //
+        $siteDomain = rtrim(trim((string)($system['site_domain'] ?? '')), '/');
         // OpenGraph 默认图优先取独立设置；留空时回退到方形 LOGO。
         // 注意用 ?: 而非 ??：配置项新增后值为空字符串，?? 不会触发回退会导致 og:image 缺失。
         $siteLogo = (string)($system['site_logo_image'] ?? '') ?: (string)($system['square_logo'] ?? '');
         $siteDescription = (string)($system['seo_description'] ?? '');
-        $pageUrl = (string)$request->url(true);
+        // 页面地址只用后台域名 + 请求路径，避免把 CDN 回源的 http 域名写进结构化数据
+        $pageUrl = $siteDomain . (string)$request->url();
 
         $title = trim((string)($info['seo_title'] ?? '')) ?: trim((string)($info['title'] ?? ''));
         if ($title === '') {
@@ -175,7 +177,7 @@ class SeoHeadMetaHelper extends Helper
                 '@type' => 'SearchAction',
                 'target' => [
                     '@type' => 'EntryPoint',
-                    'urlTemplate' => $siteDomain . '/search?query={search_term_string}',
+                    'urlTemplate' => $siteDomain . '/search.html?query={search_term_string}',
                 ],
                 'query-input' => 'required name=search_term_string',
             ];
@@ -231,7 +233,7 @@ class SeoHeadMetaHelper extends Helper
                     '@type' => 'ListItem',
                     'position' => 2,
                     'name' => (string)$column['title'],
-                    'item' => urls('columns/index', ['id' => $info['cid']], true, true),
+                    'item' => $this->siteUrl(urls('columns/index', ['id' => $info['cid']], true, true), $siteDomain),
                 ];
             }
             $crumbs[] = [
@@ -402,6 +404,22 @@ class SeoHeadMetaHelper extends Helper
     }
 
     /**
+     * 把任意站内 URL 统一改写到后台配置域名（https）
+     */
+    private function siteUrl(string $value, string $domain): string
+    {
+        if ($value === '' || $domain === '') {
+            return $value;
+        }
+        if (preg_match('#^https?://#i', $value)) {
+            $parts = parse_url($value);
+            $path = (string)($parts['path'] ?? '/');
+            return $domain . $path . (isset($parts['query']) ? '?' . $parts['query'] : '');
+        }
+        return $domain . '/' . ltrim($value, '/');
+    }
+
+    /**
      * 相对 URL 补全为绝对 URL
      */
     private function absoluteUrl(string $value, string $domain): string
@@ -411,4 +429,6 @@ class SeoHeadMetaHelper extends Helper
         }
         return $domain . '/' . ltrim($value, '/');
     }
+
+
 }
