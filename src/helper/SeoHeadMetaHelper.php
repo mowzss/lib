@@ -64,6 +64,9 @@ class SeoHeadMetaHelper extends Helper
         $image = (string)($info['image'] ?? '') ?: $siteLogo;
 
         $listItems = $this->buildListItems($list, $siteDomain);
+        // GEO 扩展数据：FAQ / HowTo（与页面可见内容同源，由控制器写入 $info['_seo_faq'] / $info['_seo_howto']）
+        $faqItems = $this->normalizeFaq($info['_seo_faq'] ?? []);
+        $howto = $this->normalizeHowTo($info['_seo_howto'] ?? []);
 
         // 分页页标题补充"第N页"，与 <title> 保持一致
         $page = (int)$request->get('page', 1);
@@ -82,7 +85,8 @@ class SeoHeadMetaHelper extends Helper
         $ogHtml = $this->buildOgHtml($info, $siteName, $title, $description, $pageUrl, $image, $isDetail);
         $jsonLdHtml = $this->buildJsonLdHtml(
             $info, $siteName, $siteDomain, $siteLogo, $siteDescription, $pageUrl,
-            $title, $description, $image, $listItems, $total, $isDetail, $isList, $isTool
+            $title, $description, $image, $listItems, $total, $isDetail, $isList, $isTool,
+            $faqItems, $howto
         );
 
         $type = strtolower($type);
@@ -149,7 +153,8 @@ class SeoHeadMetaHelper extends Helper
     private function buildJsonLdHtml(
         array $info, string $siteName, string $siteDomain, string $siteLogo, string $siteDescription, string $pageUrl,
         string $title, string $description, string $image, array $listItems, mixed $total,
-        bool $isDetail, bool $isList, bool $isTool = false
+        bool  $isDetail, bool $isList, bool $isTool = false,
+        array $faqItems = [], array $howto = []
     ): string {
         $organization = [
             '@type' => 'Organization',
@@ -273,12 +278,19 @@ class SeoHeadMetaHelper extends Helper
                 $application['image'] = $image;
             }
             $graph[] = $application;
+            // 面包屑：默认 首页 → 工具页 两级；控制器可通过 $info['_seo_crumbs']
+            // 提供完整层级（如 首页 → 实用工具 → 工具名），与页面可见面包屑保持一致
+            $toolCrumbs = $this->normalizeCrumbs(
+                $info['_seo_crumbs'] ?? [],
+                $siteName, $siteDomain, $title, $pageUrl,
+                [
+                    ['name' => $siteName ?: '首页', 'item' => $siteDomain . '/'],
+                    ['name' => $title, 'item' => $pageUrl],
+                ]
+            );
             $graph[] = [
                 '@type' => 'BreadcrumbList',
-                'itemListElement' => [
-                    ['@type' => 'ListItem', 'position' => 1, 'name' => $siteName ?: '首页', 'item' => $siteDomain . '/'],
-                    ['@type' => 'ListItem', 'position' => 2, 'name' => $title, 'item' => $pageUrl],
-                ],
+                'itemListElement' => $toolCrumbs,
             ];
         } elseif ($isList) {
             $graph[] = $webPage;
@@ -311,6 +323,16 @@ class SeoHeadMetaHelper extends Helper
             $graph[] = $webPage;
         }
 
+        // GEO 扩展节点：FAQPage / HowTo（仅在控制器提供了对应数据时输出）
+        $faqNode = $this->buildFaqNode($faqItems, $pageUrl);
+        if ($faqNode !== []) {
+            $graph[] = $faqNode;
+        }
+        $howtoNode = $this->buildHowToNode($howto, $pageUrl, $title, $image);
+        if ($howtoNode !== []) {
+            $graph[] = $howtoNode;
+        }
+
         $json = json_encode(
             ['@context' => 'https://schema.org', '@graph' => $graph],
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
@@ -322,7 +344,160 @@ class SeoHeadMetaHelper extends Helper
     }
 
     /**
-     * 构建列表项（用于 ItemList）
+     * 规范化 FAQ 数据：[['question' => '', 'answer' => ''], ...]
+     * 过滤空项并转为纯文本，保证与页面可见内容同源
+     */
+    private function normalizeFaq(mixed $faq): array
+    {
+        $items = [];
+        foreach ($this->toArray($faq) as $row) {
+            $row = $this->toArray($row);
+            $question = trim((string)($row['question'] ?? ''));
+            $answer = trim((string)($row['answer'] ?? ''));
+            if ($question === '' || $answer === '') {
+                continue;
+            }
+            $items[] = [
+                'question' => get_word(del_html($question), 200),
+                'answer' => get_word(del_html($answer), 500),
+            ];
+        }
+        return $items;
+    }
+
+    /**
+     * 规范化 HowTo 数据：['name' => '', 'description' => '', 'steps' => [['name' => '', 'text' => ''], ...]]
+     */
+    private function normalizeHowTo(mixed $howto): array
+    {
+        $howto = $this->toArray($howto);
+        $steps = [];
+        foreach ($this->toArray($howto['steps'] ?? []) as $row) {
+            $row = $this->toArray($row);
+            $name = trim((string)($row['name'] ?? ''));
+            $text = trim((string)($row['text'] ?? ''));
+            if ($name === '' || $text === '') {
+                continue;
+            }
+            $steps[] = [
+                'name' => get_word(del_html($name), 100),
+                'text' => get_word(del_html($text), 300),
+            ];
+        }
+        if (count($steps) === 0) {
+            return [];
+        }
+        return [
+            'name' => trim((string)($howto['name'] ?? '')),
+            'description' => get_word(del_html(trim((string)($howto['description'] ?? ''))), 120),
+            'steps' => $steps,
+        ];
+    }
+
+    /**
+     * 规范化面包屑层级：[['name' => '', 'item' => ''], ...]
+     * 空配置时回退到默认层级
+     */
+    private function normalizeCrumbs(mixed $crumbs, string $siteName, string $siteDomain, string $title, string $pageUrl, array $fallback): array
+    {
+        $items = [];
+        foreach ($this->toArray($crumbs) as $row) {
+            $row = $this->toArray($row);
+            $name = trim((string)($row['name'] ?? ''));
+            if ($name === '') {
+                continue;
+            }
+            $items[] = [
+                'name' => $name,
+                'item' => $this->absoluteUrl(trim((string)($row['item'] ?? '')), $siteDomain),
+            ];
+        }
+        if (count($items) < 2) {
+            return array_map(fn(array $item, int $index) => [
+                '@type' => 'ListItem',
+                'position' => $index + 1,
+                'name' => $item['name'],
+                'item' => $item['item'],
+            ], $fallback, array_keys($fallback));
+        }
+        // 末项缺 URL 时回退为当前页地址
+        $last = count($items) - 1;
+        if ($items[$last]['item'] === '') {
+            $items[$last]['item'] = $pageUrl;
+        }
+        return array_map(fn(array $item, int $index) => [
+            '@type' => 'ListItem',
+            'position' => $index + 1,
+            'name' => $item['name'],
+            'item' => $item['item'],
+        ], $items, array_keys($items));
+    }
+
+    /**
+     * 构建 FAQPage 节点（GEO：AI 搜索高频引用形式）
+     */
+    private function buildFaqNode(array $faqItems, string $pageUrl): array
+    {
+        if (count($faqItems) === 0) {
+            return [];
+        }
+        $mainEntity = [];
+        foreach ($faqItems as $item) {
+            $mainEntity[] = [
+                '@type' => 'Question',
+                'name' => $item['question'],
+                'acceptedAnswer' => [
+                    '@type' => 'Answer',
+                    'text' => $item['answer'],
+                ],
+            ];
+        }
+        return [
+            '@type' => 'FAQPage',
+            '@id' => $pageUrl . '#faq',
+            'url' => $pageUrl,
+            'inLanguage' => 'zh-CN',
+            'mainEntity' => $mainEntity,
+        ];
+    }
+
+    /**
+     * 构建 HowTo 节点（GEO：工具类操作步骤，与页面「使用步骤」区块同源）
+     */
+    private function buildHowToNode(array $howto, string $pageUrl, string $title, string $image): array
+    {
+        if (empty($howto['steps'])) {
+            return [];
+        }
+        $name = trim((string)($howto['name'] ?? '')) ?: $title;
+        $node = [
+            '@type' => 'HowTo',
+            '@id' => $pageUrl . '#howto',
+            'name' => $name,
+            'inLanguage' => 'zh-CN',
+        ];
+        if (!empty($howto['description'])) {
+            $node['description'] = $howto['description'];
+        }
+        if ($image !== '') {
+            $node['image'] = $image;
+        }
+        $steps = [];
+        foreach ($howto['steps'] as $index => $step) {
+            $steps[] = [
+                '@type' => 'HowToStep',
+                'position' => $index + 1,
+                'name' => $step['name'],
+                'text' => $step['text'],
+                'url' => $pageUrl . '#step-' . ($index + 1),
+            ];
+        }
+        $node['step'] = $steps;
+        return $node;
+    }
+
+    /**
+     * 构建 ItemList 列表项
      */
     private function buildListItems(mixed $list, string $siteDomain): array
     {
