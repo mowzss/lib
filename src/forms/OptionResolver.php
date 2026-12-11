@@ -368,6 +368,77 @@ class OptionResolver
     }
 
     /**
+     * 解析字段参数（公开入口，供级联、JSON 分组等自定义字段复用）
+     * @param mixed $options
+     * @return array
+     */
+    public static function config(mixed $options = []): array
+    {
+        return self::parseConfig($options);
+    }
+
+    /**
+     * 校验并规范化数据表名（自动补全站点前缀，拒绝敏感表）
+     * @param string $table
+     * @return string 空字符串表示表名非法或表不存在
+     */
+    public static function normalizeTable(string $table): string
+    {
+        return self::resolveTableName($table);
+    }
+
+    /**
+     * 获取数据表字段列表
+     * @param string $table
+     * @return array
+     */
+    public static function tableColumns(string $table): array
+    {
+        $table = self::resolveTableName($table);
+        return $table === '' ? [] : self::getTableColumns($table);
+    }
+
+    /**
+     * 读取数据源全部行（多列场景：级联菜单需要 id/pid/title 同时返回）
+     *
+     * $options 支持与普通选项一致的写法：
+     *  - 数组：['source' => ['type' => 'table', 'table' => 'sites_area', 'where' => ['status' => 1], 'order' => 'list desc,id asc']]
+     *  - 数组：['data' => [['id' => 1, 'pid' => 0, 'title' => '北京'], ...]]
+     *  - JSON 字符串：同上结构的 JSON
+     *
+     * @param mixed $options 选项配置
+     * @param array $columns 需要读取的字段（留空表示全部字段）
+     * @param int $limit 行数上限，0 表示取配置中的 limit
+     * @return array
+     */
+    public static function rows(mixed $options = [], array $columns = [], int $limit = 0): array
+    {
+        $config = self::parseConfig($options);
+        $source = $config['source'] ?? [];
+        if (($source['type'] ?? 'array') !== 'table') {
+            return is_array($config['data'] ?? null) ? $config['data'] : [];
+        }
+        $table = self::resolveTableName((string)($source['table'] ?? ''));
+        if ($table === '') {
+            return [];
+        }
+        $tableColumns = self::getTableColumns($table);
+        $select = $columns ? array_values(array_intersect($columns, $tableColumns)) : $tableColumns;
+        if ($select === []) {
+            Log::warning("选项数据源字段不存在: {$table}." . implode(',', $columns));
+            return [];
+        }
+        $query = Db::table($table)->field($select);
+        self::applyWhere($query, $source['where'] ?? [], $tableColumns);
+        $order = trim((string)($source['order'] ?? ''));
+        if ($order !== '' && self::isSafeOrder($order)) {
+            $query->order($order);
+        }
+        $max = $limit > 0 ? $limit : max(1, (int)($source['limit'] ?? 5000));
+        return $query->limit($max)->select()->toArray();
+    }
+
+    /**
      * 解析配置
      * @param mixed $options
      * @return array

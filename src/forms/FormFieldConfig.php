@@ -14,6 +14,8 @@ class FormFieldConfig
         'checkbox' => '复选框',
         'switchs' => '开关按钮',
         'select' => '单选下拉框',
+        'cascade' => '级联选择（省/市/区）',
+        'json' => 'JSON 分组字段',
         'xmselect' => '异步[单选/多选]',
         'image' => '单图上传',
         'images' => '多图上传',
