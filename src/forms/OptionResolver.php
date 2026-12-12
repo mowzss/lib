@@ -90,21 +90,19 @@ class OptionResolver
      */
     public static function resolveXmSelect(mixed $options, mixed $value): array
     {
-        $config = self::parseConfig($options);
+        $config = self::parseXmSelectConfig($options);
         $source = $config['source'];
         $prop = self::getProp($config, $source);
         $ids = self::normalizeValue($value);
         $data = [];
 
-        if ($config['mode'] === 'remote') {
-            if ($source['type'] === 'table' && $ids) {
-                $rows = self::queryTable($source, $config, $ids, 200);
-                $data = self::rowsToData($rows, $prop);
-            } else {
-                $data = self::rowsToData($config['data'], $prop);
-            }
+        // 远程模式只在有已选 id 时查询用于回显；本地模式按数据源限制批量读取
+        if ($source['type'] === 'table' && ($config['mode'] !== 'remote' || $ids)) {
+            $limit = $config['mode'] === 'remote' ? 200 : (int)$source['limit'];
+            $rows = self::queryTable($source, $config, $ids, $limit);
+            $data = self::rowsToData($rows, $prop);
         } else {
-            $data = self::resolve($options)['data'];
+            $data = self::rowsToData($config['data'], $prop);
         }
 
         $radio = (bool)($config['radio'] ?? false);
@@ -133,6 +131,29 @@ class OptionResolver
             'value' => $ids,
             'prop' => $prop,
         ];
+    }
+
+    /**
+     * xmselect 专用配置解析：只接受 JSON 结构化对象，不再兼容普通选项数组与文本写法
+     * 普通数组的 key|label 与换行文本仍由 select/radio/checkbox 使用
+     * @param mixed $options
+     * @return array
+     */
+    protected static function parseXmSelectConfig(mixed $options): array
+    {
+        if (!is_string($options)) {
+            return self::emptyConfig();
+        }
+        $raw = trim($options);
+        if ($raw === '' || $raw[0] !== '{') {
+            return self::emptyConfig();
+        }
+        $decoded = json_decode($raw, true);
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded) || !self::isConfigArray($decoded)) {
+            Log::warning('xmselect 选项仅支持 JSON 结构化配置: ' . $raw);
+            return self::emptyConfig();
+        }
+        return self::fromArray($decoded);
     }
 
     /**
