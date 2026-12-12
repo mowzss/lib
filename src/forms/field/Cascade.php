@@ -11,7 +11,10 @@ use happy\admin\libs\forms\RendererInterface;
 /**
  * 级联选择字段（省 / 市 / 区，或任意 pid 树形数据）
  *
- * 存储结构：单个字段保存最末级节点的值（与旧的 area_id 一致）
+ * 前端使用 layui 扩展 lay_cascader（layui_exts/lay_cascader/cascader.js），
+ * 交互与初始化逻辑统一在 layui_exts/forms/formsBuild.js 中处理。
+ *
+ * 存储结构：单个字段保存最末级节点的值
  *
  * 表单参数（字段管理 → 表单参数，JSON 或数组）：
  * {
@@ -20,9 +23,12 @@ use happy\admin\libs\forms\RendererInterface;
  *   "label": "title",              // 显示字段
  *   "pid": "pid",                  // 父级字段
  *   "root": 0,                     // 根节点的 pid 值
- *   "levels": 3,                   // 层级数量，2 = 省市，3 = 省市区
- *   "labels": ["省份", "城市", "区县"],
- *   "placeholder": ["请选择省份", "请选择城市", "请选择区县"],
+ *   "levels": 3,                   // 最多层级，2 = 省市，3 = 省市区
+ *   "placeholder": "请选择地区",    // 输入框占位文本（可选）
+ *   "separator": " / ",            // 完整路径分隔符（可选）
+ *   "filterable": true,            // 是否可搜索（可选）
+ *   "showAllLevels": true,         // 是否显示完整路径（可选）
+ *   "clearable": true,             // 是否可清空（可选）
  *   "order": "list desc,id asc",   // 排序（可选）
  *   "where": {"status": 1},        // 过滤条件（可选）
  *   "limit": 2000                  // 读取上限（可选）
@@ -44,8 +50,11 @@ class Cascade extends FormFieldRenderer implements RendererInterface
         'pid' => 'pid',
         'root' => 0,
         'levels' => 3,
-        'labels' => [],
-        'placeholder' => [],
+        'placeholder' => '',
+        'separator' => ' / ',
+        'filterable' => true,
+        'showAllLevels' => true,
+        'clearable' => true,
         'order' => '',
         'where' => [],
         'data' => [],
@@ -66,133 +75,26 @@ class Cascade extends FormFieldRenderer implements RendererInterface
     public function render(string $name, string $label, mixed $value, mixed $option, bool $required, mixed $disabled, mixed $extra): string
     {
         $config = $this->resolveConfig($option, $extra);
-        $levels = max(1, (int)$config['levels']);
         $rows = $this->loadRows($config);
         $current = is_array($value) ? '' : (string)$value;
-        if ($rows === []) {
-            return '<span class="layui-badge layui-bg-orange">级联数据未配置：' . htmlspecialchars($config['table']) . '</span>'
-                . '<input type="hidden" name="' . htmlspecialchars($name) . '" value="' . htmlspecialchars($current) . '">';
-        }
 
-        $tree = $this->buildTree($rows, $config, $levels);
-        $chain = $this->resolveChain($tree['parents'], $current, $levels);
-
-        $domId = 'cascade-' . preg_replace('/[^A-Za-z0-9_\-]/', '-', $name);
-        $json = json_encode([
-            'children' => $tree['children'],
-            'placeholder' => $this->placeholderList($config, $levels),
-            'chain' => $chain,
-        ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE);
-
-        $html = '<div class="happy-cascade" id="' . $domId . '" data-config="' . htmlspecialchars((string)$json, ENT_QUOTES) . '">';
-        $html .= '<div style="display:flex;gap:8px;flex-wrap:wrap;">';
-
-        // 首级为根节点的子节点
-        for ($level = 0; $level < $levels; $level++) {
-            $parent = $level === 0 ? (string)$config['root'] : ($chain[$level - 1] ?? '');
-            $items = $parent === '' ? [] : ($tree['children'][$parent] ?? []);
-            $selected = $chain[$level] ?? '';
-            $html .= $this->renderSelect($level, $items, $selected, $this->placeholderAt($config, $level), $levels);
-        }
-
-        $html .= '</div>';
-        $html .= '<input type="hidden" name="' . htmlspecialchars($name) . '" value="' . htmlspecialchars($current) . '"' . ($disabled ? ' disabled' : '') . '>';
-        $html .= '</div>';
-        $html .= $this->renderScript($domId);
-        return $html;
-    }
-
-    /**
-     * 渲染单个下拉
-     * @param int $level
-     * @param array $items [[value, title], ...]
-     * @param string $selected
-     * @param string $placeholder
-     * @param int $levels
-     * @return string
-     */
-    protected function renderSelect(int $level, array $items, string $selected = '', string $placeholder = '请选择', int $levels = 3): string
-    {
-        $width = $levels >= 3 ? '30%' : '47%';
-        // 外层容器承载 flex 宽度，layui.form.render('select') 生成的层可自适应 100%
-        $html = '<div class="happy-cascade-item" style="flex:1 1 ' . $width . ';min-width:120px;">';
-        $html .= '<select class="happy-cascade-select" data-level="' . $level . '"'
-            . ' style="width:100%;height:38px;border:1px solid #e6e6e6;border-radius:2px;padding:0 8px;background:#fff;">';
-        $html .= '<option value="">' . htmlspecialchars($placeholder) . '</option>';
-        foreach ($items as $item) {
-            $val = (string)$item[0];
-            $isSelected = $selected !== '' && $selected === $val ? ' selected' : '';
-            $html .= '<option value="' . htmlspecialchars($val) . '"' . $isSelected . '>' . htmlspecialchars((string)$item[1]) . '</option>';
-        }
-        return $html . '</select></div>';
-    }
-
-    /**
-     * 前端联动脚本（无 jQuery / layui 依赖，layui 存在时刷新样式）
-     * @param string $domId
-     * @return string
-     */
-    protected function renderScript(string $domId): string
-    {
-        return <<<HTML
-<script>
-(function () {
-    var box = document.getElementById('{$domId}');
-    if (!box || box.dataset.bound === '1') { return; }
-    box.dataset.bound = '1';
-    var cfg = {};
-    try { cfg = JSON.parse(box.getAttribute('data-config') || '{}'); } catch (e) { cfg = {}; }
-    var children = cfg.children || {};
-    var placeholder = cfg.placeholder || [];
-    var selects = box.querySelectorAll('select[data-level]');
-    var hidden = box.querySelector('input[type="hidden"]');
-    if (!selects.length || !hidden) { return; }
-
-    function options(select, list, selected) {
-        select.innerHTML = '';
-        var empty = document.createElement('option');
-        empty.value = '';
-        empty.textContent = placeholder[select.dataset.level] || '请选择';
-        select.appendChild(empty);
-        (list || []).forEach(function (item) {
-            var option = document.createElement('option');
-            option.value = item[0];
-            option.textContent = item[1];
-            if (String(selected || '') === String(item[0])) { option.selected = true; }
-            select.appendChild(option);
-        });
-    }
-
-    function refreshLayui() {
-        if (window.layui && layui.form && typeof layui.form.render === 'function') {
-            try { layui.form.render('select'); } catch (e) { /* 忽略 */ }
-        }
-    }
-
-    function sync() {
-        var val = '';
-        for (var i = 0; i < selects.length; i++) {
-            if (!selects[i].value) { break; }
-            val = selects[i].value;
-        }
-        hidden.value = val;
-    }
-
-    Array.prototype.forEach.call(selects, function (select, level) {
-        select.addEventListener('change', function () {
-            var next = level + 1;
-            for (var j = next; j < selects.length; j++) { options(selects[j], [], ''); }
-            if (this.value && selects[next]) { options(selects[next], children[this.value] || [], ''); }
-            sync();
-            refreshLayui();
-        });
-    });
-
-    sync();
-    refreshLayui();
-})();
-</script>
-HTML;
+        return $this->fetch('cascade', [
+            'name' => $name,
+            'table' => (string)$config['table'],
+            'value' => $current,
+            'required' => ($required && !$disabled) ? 'required lay-verify="required"' : '',
+            'disabled' => $disabled ? 'disabled' : '',
+            'option' => [
+                'props' => ['value' => 'value', 'label' => 'label', 'children' => 'children'],
+                'placeholder' => $this->placeholder($config),
+                'separator' => (string)$config['separator'],
+                'showAllLevels' => (bool)$config['showAllLevels'],
+                'filterable' => (bool)$config['filterable'],
+                'clearable' => (bool)$config['clearable'],
+                'disabled' => (bool)$disabled,
+            ],
+            'data' => $this->buildTree($rows, $config, max(1, (int)$config['levels'])),
+        ]);
     }
 
     /**
@@ -265,11 +167,11 @@ HTML;
     }
 
     /**
-     * 构建父子索引
+     * 构建级联选项树（最多 levels 层）
      * @param array $rows
      * @param array $config
      * @param int $levels
-     * @return array{children: array<string, array>, parents: array<string, string>}
+     * @return array
      */
     protected function buildTree(array $rows, array $config, int $levels): array
     {
@@ -278,7 +180,6 @@ HTML;
         $pidKey = (string)$config['pid'];
 
         $children = [];
-        $parents = [];
         foreach ($rows as $row) {
             if (!is_array($row)) {
                 continue;
@@ -288,77 +189,46 @@ HTML;
                 continue;
             }
             $pid = (string)($row[$pidKey] ?? $config['root']);
-            $title = (string)($row[$labelKey] ?? $id);
-            $children[$pid][] = [$id, $title];
-            $parents[$id] = $pid;
+            $children[$pid][] = [
+                'value' => $id,
+                'label' => (string)($row[$labelKey] ?? $id),
+            ];
         }
-        return ['children' => $children, 'parents' => $parents];
+        return $this->buildLevel($children, (string)$config['root'], 1, $levels);
     }
 
     /**
-     * 由叶子值回溯出整条链（根 → 叶），长度不超过层级数
-     * @param array $parents id => pid
-     * @param string $value
+     * 递归构建某一层级
+     * @param array $children pid => 节点列表
+     * @param string $pid
+     * @param int $depth 当前层级，从 1 开始
      * @param int $levels
      * @return array
      */
-    protected function resolveChain(array $parents, string $value, int $levels): array
-    {
-        if ($value === '' || !isset($parents[$value])) {
-            return [];
-        }
-        $chain = [$value];
-        $cursor = $value;
-        $guard = 0;
-        while (isset($parents[$cursor]) && $guard++ < 10) {
-            $pid = (string)$parents[$cursor];
-            if ($pid === '' || $pid === '0' || !isset($parents[$pid])) {
-                break;
-            }
-            array_unshift($chain, $pid);
-            $cursor = $pid;
-        }
-        // 超过层级时保留末级
-        if (count($chain) > $levels) {
-            $chain = array_slice($chain, -$levels);
-        }
-        return array_values($chain);
-    }
-
-    /**
-     * 占位文案列表
-     * @param array $config
-     * @param int $levels
-     * @return array
-     */
-    protected function placeholderList(array $config, int $levels): array
+    protected function buildLevel(array $children, string $pid, int $depth, int $levels): array
     {
         $list = [];
-        for ($i = 0; $i < $levels; $i++) {
-            $list[$i] = $this->placeholderAt($config, $i);
+        foreach ($children[$pid] ?? [] as $node) {
+            if ($depth < $levels && !empty($children[$node['value']])) {
+                $node['children'] = $this->buildLevel($children, $node['value'], $depth + 1, $levels);
+            }
+            $list[] = $node;
         }
         return $list;
     }
 
     /**
-     * 单级占位文案
+     * 输入框占位文案
      * @param array $config
-     * @param int $level
      * @return string
      */
-    protected function placeholderAt(array $config, int $level): string
+    protected function placeholder(array $config): string
     {
         $placeholder = $config['placeholder'];
-        if (is_array($placeholder) && isset($placeholder[$level])) {
-            return (string)$placeholder[$level];
+        if (is_array($placeholder)) {
+            $placeholder = (string)reset($placeholder);
         }
-        if (is_string($placeholder) && $placeholder !== '') {
-            return $placeholder;
-        }
-        $labels = is_array($config['labels']) ? $config['labels'] : [];
-        if (isset($labels[$level])) {
-            return '请选择' . $labels[$level];
-        }
-        return '请选择';
+        $placeholder = trim((string)$placeholder);
+        return $placeholder !== '' ? $placeholder : '请选择';
     }
 }
