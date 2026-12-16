@@ -592,14 +592,20 @@ class Forms
     protected function getFormsViewPath(?string $theme_name = null): string
     {
         $path = 'forms_style';
+        $root = Helper::instance()->app->getRootPath() . 'view' . DIRECTORY_SEPARATOR . $path . DIRECTORY_SEPARATOR;
         if (Helper::instance()->app->env->get('CONTROLLER_LAYER') !== 'admin' && Helper::instance()->app->request->isMobile()) {
             $theme = 'wap_default';
             Helper::instance()->app->config->set(['cache_prefix' => 'wap_',], 'view');
+            // 多数站点只维护 default 一套表单模板；移动端未单独提供 wap_default 时回退，
+            // 否则前台表单（会员资料/投稿）在移动端会因模板不存在而 500。
+            if (!is_dir($root . $theme)) {
+                $theme = 'default';
+            }
         } else {
             $theme = 'default';
         }
         $theme = $theme_name ?: $theme;
-        return Helper::instance()->app->getRootPath() . 'view' . DIRECTORY_SEPARATOR . $path . DIRECTORY_SEPARATOR . $theme . DIRECTORY_SEPARATOR;
+        return $root . $theme . DIRECTORY_SEPARATOR;
     }
 
     /**

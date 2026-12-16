@@ -6,6 +6,7 @@ namespace happy\admin\libs\forms;
 
 use think\facade\Log;
 use think\facade\View;
+use happy\admin\libs\Helper;
 use happy\admin\libs\forms\field\Text;
 
 class FormFieldRenderer
@@ -84,6 +85,42 @@ class FormFieldRenderer
     protected function fetch(string $template = '', array $vars = []): string
     {
         $template = 'field/' . $template;
+        $app = Helper::instance()->app;
+        // 移动端主题（wap_default）通常只覆盖少量字段模板，其余回退到 default，
+        // 避免为一套表单复制全部 field 模板。
+        $viewPath = (string)$app->config->get('view.view_path', '');
+        if ($viewPath && $this->isSubTheme($viewPath)) {
+            $custom = rtrim($viewPath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $template . '.html';
+            if (!is_file($custom)) {
+                $defaultPath = dirname(rtrim($viewPath, DIRECTORY_SEPARATOR)) . DIRECTORY_SEPARATOR . 'default' . DIRECTORY_SEPARATOR;
+                if (is_file($defaultPath . $template . '.html')) {
+                    View::config(['view_path' => $defaultPath]);
+                    $app->config->set(['view_path' => $defaultPath], 'view');
+                    try {
+                        return View::fetch($template, $vars);
+                    } finally {
+                        View::config(['view_path' => $viewPath]);
+                        $app->config->set(['view_path' => $viewPath], 'view');
+                    }
+                }
+            }
+        }
         return View::fetch($template, $vars);
+    }
+
+    /**
+     * 当前主题是否为 forms_style 下的子主题（如 wap_default），需要字段模板回退
+     */
+    protected function isSubTheme(string $viewPath): bool
+    {
+        $normalized = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $viewPath);
+        $segment = DIRECTORY_SEPARATOR . 'forms_style' . DIRECTORY_SEPARATOR;
+        $pos = strpos($normalized, $segment);
+        if ($pos === false) {
+            return false;
+        }
+        $rest = substr($normalized, $pos + strlen($segment));
+        $theme = trim(strtok($rest, DIRECTORY_SEPARATOR));
+        return $theme !== '' && $theme !== 'default';
     }
 }
