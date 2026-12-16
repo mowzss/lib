@@ -85,7 +85,10 @@ class Cascade extends FormFieldRenderer implements RendererInterface
             'required' => ($required && !$disabled) ? 'required lay-verify="required"' : '',
             'disabled' => $disabled ? 'disabled' : '',
             'option' => [
-                'props' => ['value' => 'value', 'label' => 'label', 'children' => 'children'],
+                'props' => array_merge(
+                    ['value' => 'value', 'label' => 'label', 'children' => 'children', 'disabled' => 'disabled'],
+                    is_array($config['props'] ?? null) ? $config['props'] : []
+                ),
                 'placeholder' => $this->placeholder($config),
                 'separator' => (string)$config['separator'],
                 'showAllLevels' => (bool)$config['showAllLevels'],
@@ -189,10 +192,17 @@ class Cascade extends FormFieldRenderer implements RendererInterface
                 continue;
             }
             $pid = (string)($row[$pidKey] ?? $config['root']);
-            $children[$pid][] = [
+            $node = [
                 'value' => $id,
                 'label' => (string)($row[$labelKey] ?? $id),
             ];
+            // 保留禁用/叶子标记，供 layCascader 的 props.disabled / props.leaf 使用
+            foreach (['disabled', 'leaf'] as $flag) {
+                if (array_key_exists($flag, $row)) {
+                    $node[$flag] = (bool)$row[$flag];
+                }
+            }
+            $children[$pid][] = $node;
         }
         return $this->buildLevel($children, (string)$config['root'], 1, $levels);
     }
