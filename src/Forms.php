@@ -630,7 +630,44 @@ class Forms
     protected function fetch(string $template = '', array $vars = [], string $prefix = '/index/'): string
     {
         $template = $prefix . $template;
+        $app = Helper::instance()->app;
+        // wap_default 主题通常只覆盖少量 index/field 模板，其余回退 default，
+        // 避免为一套表单复制全部模板；button/form_search 等未覆盖时尤其需要。
+        $viewPath = (string)$app->config->get('view.view_path', '');
+        if ($viewPath && $this->isSubTheme($viewPath)) {
+            $relative = ltrim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $template), DIRECTORY_SEPARATOR);
+            $custom = rtrim($viewPath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $relative . '.html';
+            if (!is_file($custom)) {
+                $defaultPath = dirname(rtrim($viewPath, DIRECTORY_SEPARATOR)) . DIRECTORY_SEPARATOR . 'default' . DIRECTORY_SEPARATOR;
+                if (is_file($defaultPath . $relative . '.html')) {
+                    View::config(['view_path' => $defaultPath]);
+                    $app->config->set(['view_path' => $defaultPath], 'view');
+                    try {
+                        return View::fetch($template, $vars);
+                    } finally {
+                        View::config(['view_path' => $viewPath]);
+                        $app->config->set(['view_path' => $viewPath], 'view');
+                    }
+                }
+            }
+        }
         return View::fetch($template, $vars);
+    }
+
+    /**
+     * 当前主题是否为 forms_style 下的子主题（如 wap_default），需要模板回退
+     */
+    protected function isSubTheme(string $viewPath): bool
+    {
+        $normalized = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $viewPath);
+        $segment = DIRECTORY_SEPARATOR . 'forms_style' . DIRECTORY_SEPARATOR;
+        $pos = strpos($normalized, $segment);
+        if ($pos === false) {
+            return false;
+        }
+        $rest = substr($normalized, $pos + strlen($segment));
+        $theme = trim(strtok($rest, DIRECTORY_SEPARATOR));
+        return $theme !== '' && $theme !== 'default';
     }
 
 }
