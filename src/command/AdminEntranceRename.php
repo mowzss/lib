@@ -3,8 +3,8 @@
 
 namespace happy\admin\libs\command;
 
-use think\Exception;
 use think\console\Command;
+use think\Exception;
 
 class AdminEntranceRename extends Command
 {
@@ -34,15 +34,27 @@ class AdminEntranceRename extends Command
         
         // 默认文件路径
         $defaultFilePath = $publicPath . 'admin.php';
-        
+
         if ($newFileName === 'admin.php') {
             $output->writeln("目标文件名与默认文件名相同，无需处理。");
             return;
         }
-        
+
         $newFilePath = $publicPath . $newFileName;
-        
-        // 如果新文件名对应的文件已经存在，则删除它
+
+        // 幂等处理：源入口不存在时，若目标入口已在，说明之前已重命名过，直接跳过。
+        // 不能在未确认源文件的情况下先删除目标文件，否则重复执行会把唯一的入口删掉。
+        if (!file_exists($defaultFilePath)) {
+            if (file_exists($newFilePath)) {
+                $output->writeln("管理入口已重命名为：{$newFileName}，无需重复处理。");
+                return;
+            }
+            $output->writeln("<comment>警告：管理入口文件不存在：{$defaultFilePath}</comment>");
+            $output->writeln("请确认 public/admin.php 已部署（可运行 composer reinstall mowzs/happy-admin-system 恢复）。");
+            return;
+        }
+
+        // 源入口存在，才删除旧的目标文件
         if (file_exists($newFilePath)) {
             if (!unlink($newFilePath)) {
                 $output->writeln("请检查文件权限：{$newFilePath}");
@@ -51,12 +63,12 @@ class AdminEntranceRename extends Command
             }
             $output->writeln("已删除旧的目标文件：{$newFilePath}");
         }
-        
+
         // 重命名默认文件到新的文件名
         if (!rename($defaultFilePath, $newFilePath)) {
             throw new Exception("无法重命名文件从 {$defaultFilePath} 到 {$newFilePath}");
         }
-        
+
         $output->writeln("成功将管理入口文件重命名为：{$newFileName}");
     }
 }
